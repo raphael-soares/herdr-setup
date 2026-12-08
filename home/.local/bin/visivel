@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -u
+
+usage() {
+  cat >&2 <<'EOF'
+usage: visivel [--ask] [--bg] -- <command...>
+
+Runs the command in a herdr terminal started from this one, prints its output
+and exits with its code. Outside herdr it just runs the command.
+
+  --ask  open it as a pane on the right, reported as blocked: for commands
+         that need the person (sudo, an interactive login)
+  --bg   start it and print its address at once (a dev server); read it
+         with `hc read <address>`
+
+Without --ask, a password prompt still turns the terminal into a pane, but
+it is not reported as blocked. A failed command keeps its terminal open
+until Enter is pressed there.
+EOF
+  exit 2
+}
+
+ask=0 bg=0 inner=0 nonce=
+while (($#)); do
+  case $1 in
+    --ask) ask=1 ;;
+    --bg) bg=1 ;;
+    --inner) inner=1 ;;
+    --nonce) nonce=${2:-}; shift ;;
+    --) shift; break ;;
+    *) usage ;;
+  esac
+  shift
+done
+(($#)) || usage
+
+if ((inner)); then
+  ((ask)) && printf '\033]7501;state=blocked\033\\'
+  "$@"
+  rc=$?
+  printf '\n[visivel:%s:exit:%d]\n' "$nonce" "$rc"
+  if ((rc == 0)); then
+    read -r -t "${VISIVEL_LINGER:-30}" _
+  else
+    printf 'Failed (exit %d). Press Enter to close.\n' "$rc"
+    read -r _
+    if [[ -n ${HC_TERMINAL_ID:-} ]]; then
+      hc run --bg --no-parent --no-notify --rm -- sh -c 'sleep "$1"; hc rm "$0"' "$HC_TERMINAL_ID" "${VISIVEL_POLL:-1}" >/dev/null 2>&1
+    fi
+  fi
+  exit "$rc"
+fi
+
+[[ -n ${HC_TERMINAL_ID:-} ]] || exec "$@"
+
+nonce=$$$RANDOM$RANDOM
+child=(--inner --nonce "$nonce")
+((ask)) && child+=(--ask)
+t=$(hc run --bg --json --no-notify --cwd "$PWD" -- "$(realpath "$0")" "${child[@]}" -- "$@" | jq -r '.address // empty')
+[[ -n $t ]] || { echo "visivel: hc run did not start a terminal" >&2; exit 1; }
+if ((bg)); then
+  echo "$t"
+  exit 0
+fi
+
+snapshot() { hc read "$t" "$@" 2>/dev/null | sed 's/[[:space:]]*$//'; }
+exit_code() { sed -n "s/^\[visivel:$nonce:exit:\([0-9][0-9]*\)\]\$/\1/p" | tail -n 1; }
+
+promoted=0
+promote() {
+  herdr-app do terminal.keep --terminal "$t" --place right >/dev/null 2>&1
+  promoted=1
+}
+((ask)) && promote
+
+lost=0
+while :; do
+  screen=$(snapshot)
+  code=$(exit_code <<<"$screen")
+  [[ -n $code ]] && break
+  if ((!promoted)) && awk 'NF { last = $0 } END { exit !(tolower(last) ~ /password|passphrase|senha/) }' <<<"$screen"; then
+    promote
+  elif [[ $(hc get "$t" --json 2>/dev/null | jq -r '.state // empty') != live ]]; then
+    code=$(snapshot | exit_code)
+    [[ -n $code ]] || lost=1
+    break
+  fi
+  sleep "${VISIVEL_POLL:-1}"
+done
+
+full=$(snapshot --lines 100000)
+remove() {
+  hc kill "$t" >/dev/null 2>&1
+  for _ in 1 2 3 4 5; do
+    hc rm "$t" >/dev/null 2>&1 && return
+    sleep 0.2
+  done
+}
+if ((lost)); then
+  [[ -n $full ]] && printf '%s\n' "$full"
+  echo "visivel: terminal $t ended before the command finished" >&2
+  remove
+  exit 1
+fi
+out=$(awk -v marker="[visivel:$nonce:exit:$code]" '$0 == marker { end = NR } { line[NR] = $0 } END { for (i = 1; i < end; i++) print line[i] }' <<<"$full")
+[[ -n $out ]] && printf '%s\n' "$out"
+((code == 0)) && remove
+exit "$code"

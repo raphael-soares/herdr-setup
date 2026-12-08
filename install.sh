@@ -4,7 +4,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 REPO=$PWD
 AUTO_TITLE=0.22.3
 
-for cmd in stow git go curl; do
+for cmd in stow git go curl jq; do
   command -v "$cmd" >/dev/null || { echo "install.sh: needs $cmd" >&2; exit 1; }
 done
 
