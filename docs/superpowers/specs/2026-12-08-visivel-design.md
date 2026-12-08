@@ -80,3 +80,9 @@ Regras:
 - Bash, sem dependência além de `hc`, `herdr-app` e `python3` ou `jq` para ler
   JSON, o que já existir no repo.
 - Teste com `hc` e `herdr-app` falsos no `PATH`, mais uma conferência ao vivo.
+- Terminal terminado guarda só cerca de 1100 linhas de histórico: a saída
+  inteira é lida com o filho ainda vivo, que espera ser recolhido.
+- `hc get` de terminal morto devolve `state: finished` com código 0; só
+  terminal removido faz o comando falhar.
+- O core digita uma nota no terminal pai a cada filho que termina;
+  `--no-notify` desliga.
