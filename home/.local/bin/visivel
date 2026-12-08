@@ -20,12 +20,13 @@ EOF
   exit 2
 }
 
-ask=0 bg=0 inner=0
+ask=0 bg=0 inner=0 nonce=
 while (($#)); do
   case $1 in
     --ask) ask=1 ;;
     --bg) bg=1 ;;
     --inner) inner=1 ;;
+    --nonce) nonce=${2:-}; shift ;;
     --) shift; break ;;
     *) usage ;;
   esac
@@ -37,8 +38,10 @@ if ((inner)); then
   ((ask)) && printf '\033]7501;state=blocked\033\\'
   "$@"
   rc=$?
-  printf '\n[visivel:exit:%d]\n' "$rc"
-  if ((rc)); then
+  printf '\n[visivel:%s:exit:%d]\n' "$nonce" "$rc"
+  if ((rc == 0)); then
+    read -r -t "${VISIVEL_LINGER:-30}" _
+  else
     printf 'Failed (exit %d). Press Enter to close.\n' "$rc"
     read -r _
     if [[ -n ${HC_TERMINAL_ID:-} ]]; then
@@ -50,7 +53,8 @@ fi
 
 [[ -n ${HC_TERMINAL_ID:-} ]] || exec "$@"
 
-child=(--inner)
+nonce=$$$RANDOM$RANDOM
+child=(--inner --nonce "$nonce")
 ((ask)) && child+=(--ask)
 t=$(hc run --bg --json --no-notify --cwd "$PWD" -- "$(realpath "$0")" "${child[@]}" -- "$@" | jq -r '.address // empty')
 [[ -n $t ]] || { echo "visivel: hc run did not start a terminal" >&2; exit 1; }
@@ -59,6 +63,9 @@ if ((bg)); then
   exit 0
 fi
 
+snapshot() { hc read "$t" "$@" 2>/dev/null | sed 's/[[:space:]]*$//'; }
+exit_code() { sed -n "s/^\[visivel:$nonce:exit:\([0-9][0-9]*\)\]\$/\1/p" | tail -n 1; }
+
 promoted=0
 promote() {
   herdr-app do terminal.keep --terminal "$t" --place right >/dev/null 2>&1
@@ -66,20 +73,36 @@ promote() {
 }
 ((ask)) && promote
 
+lost=0
 while :; do
-  screen=$(hc read "$t" --lines 100000 2>/dev/null | sed 's/[[:space:]]*$//')
-  code=$(sed -n 's/^\[visivel:exit:\([0-9][0-9]*\)\]$/\1/p' <<<"$screen" | tail -n 1)
+  screen=$(snapshot)
+  code=$(exit_code <<<"$screen")
   [[ -n $code ]] && break
   if ((!promoted)) && awk 'NF { last = $0 } END { exit !(tolower(last) ~ /password|passphrase|senha/) }' <<<"$screen"; then
     promote
-  elif ! hc get "$t" >/dev/null 2>&1; then
-    echo "visivel: terminal $t went away before the command finished" >&2
-    exit 1
+  elif [[ $(hc get "$t" --json 2>/dev/null | jq -r '.state // empty') != live ]]; then
+    code=$(snapshot | exit_code)
+    [[ -n $code ]] || lost=1
+    break
   fi
   sleep "${VISIVEL_POLL:-1}"
 done
 
-out=$(awk '/^\[visivel:exit:[0-9]+\]$/ { end = NR } { line[NR] = $0 } END { for (i = 1; i < end; i++) print line[i] }' <<<"$screen")
+full=$(snapshot --lines 100000)
+remove() {
+  hc kill "$t" >/dev/null 2>&1
+  for _ in 1 2 3 4 5; do
+    hc rm "$t" >/dev/null 2>&1 && return
+    sleep 0.2
+  done
+}
+if ((lost)); then
+  [[ -n $full ]] && printf '%s\n' "$full"
+  echo "visivel: terminal $t ended before the command finished" >&2
+  remove
+  exit 1
+fi
+out=$(awk -v marker="[visivel:$nonce:exit:$code]" '$0 == marker { end = NR } { line[NR] = $0 } END { for (i = 1; i < end; i++) print line[i] }' <<<"$full")
 [[ -n $out ]] && printf '%s\n' "$out"
-((code == 0)) && hc rm "$t" >/dev/null 2>&1
+((code == 0)) && remove
 exit "$code"
