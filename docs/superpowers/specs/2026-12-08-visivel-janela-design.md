@@ -10,16 +10,21 @@ coisa, e o dono não sabia onde o comando ia aparecer.
 
 - Todo comando do `visivel` nasce com o label `visivel=run`. Com `--ask` ou
   diante de um prompt de senha, o label vira `visivel=ask`. O `terminal.keep` sai.
-- A sidebar não lista esses terminais. A linha do agente ganha um ícone de
-  terminal (com a contagem, se for mais de um), na cor de "blocked" quando algum
-  precisa do dono. Clicar no ícone abre a janela.
-- `Ctrl+/` (comando `setup.commands`) abre e fecha a janela do agente em foco.
-  Com o foco dentro da janela, o dono do comando é o agente pai.
-- A janela (`openOverlay` kind `window`, 90% x 88%) mostra todos os comandos
-  daquele agente ao mesmo tempo, em grade de até três colunas, cada um com uma
-  faixa com o comando. É refeita quando um comando começa ou termina e fecha
+- A sidebar não lista esses terminais nem os sub-agentes. A linha do agente
+  ganha um ícone de terminal com a contagem do que roda na janela dele, na cor
+  de "blocked" quando algo precisa do dono. Clicar no ícone abre a janela.
+- `Ctrl+/` (comando `setup.commands`) abre e fecha a janela do agente em foco,
+  ou do agente raiz quando o foco está num sub-agente ou comando.
+- A janela (`openOverlay` kind `window`, 90% x 88%) tem uma aba por agente: a
+  do agente raiz, se ele rodou comandos, e uma para cada sub-agente vivo. Cada
+  comando é um pane na aba de quem o rodou. A aba de um sub-agente mostra o
+  próprio sub-agente como primeiro pane. Os panes ficam em grade de até três
+  colunas, cada um com uma faixa com o nome.
+- `prefix n`/`prefix p` (e `prefix ctrl-n`/`ctrl-p`) trocam de aba com a janela
+  aberta; fechada, fazem o que faziam antes.
+- A janela é refeita quando um comando ou sub-agente começa ou termina e fecha
   com o último.
-- Um comando `visivel=ask` abre a janela do seu agente sozinho, uma vez.
+- Um comando `visivel=ask` abre a janela na aba do seu agente, uma vez.
 
 ## Abordagens
 

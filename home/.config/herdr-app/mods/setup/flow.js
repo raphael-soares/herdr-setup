@@ -3,7 +3,7 @@ import { spaces, focused, panes, terminals, run, shared, setShared, nextCommand,
 import { openPart, toggle, forgetAll } from "./overlays.js";
 import { startResize } from "./resize.js";
 import { findNode } from "./sidebar/views/find-node.js";
-import { CommandsWatch, toggle as toggleCommands } from "./commands.js";
+import { CommandsWatch, toggle as toggleCommands, cycle } from "./commands.js";
 
 // Always-on floating block: remembers the previous space, shows the tab bar
 // only in the layout without sidebar when there is more than one tab, and opens menus from the keyboard.
@@ -20,7 +20,11 @@ export class Flow {
       for (;;) {
         const c = await nextCommand();
         if (c === "back") this.back();
-        else if (c === "new") openOverlay({ mod: "new-menu", kind: "dialog", width: 250 });
+        // With the commands window open, n/p (and ctrl-n/ctrl-p) move between its tabs.
+        else if (c === "new") cycle(1) || openOverlay({ mod: "new-menu", kind: "dialog", width: 250 });
+        else if (c === "prev") cycle(-1);
+        else if (c === "tab-next") cycle(1) || run("tab.next");
+        else if (c === "tab-prev") cycle(-1) || run("tab.prev");
         else if (c === "ssh") openOverlay({ mod: "sessionizer", kind: "popup", at: "top", offset: 40, width: 640, height: 0.8, props: { source: "ssh" } });
         else if (c === "automations") toggle(c);
         else if (c === "commands") toggleCommands();

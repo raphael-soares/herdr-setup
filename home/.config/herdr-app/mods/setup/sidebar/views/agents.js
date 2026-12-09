@@ -20,7 +20,7 @@ import {
 import { theme } from "./tone.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
-import { isCommand, needsYou, commandsOf, showFor } from "../../commands.js";
+import { asks, treePanes, rootOf, showFor } from "../../commands.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
@@ -241,45 +241,6 @@ export class Agents {
     });
   }
 
-  peek(addr) {
-    run("terminal.peek", { terminal: addr });
-  }
-
-  // Live sub-agents of `addr`, depth first. Commands are no rows: their agent's row shows an icon.
-  tree(all, addr) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live" && !isCommand(k));
-    return kids.flatMap((k) => [{ t: k }, ...this.tree(all, k.address)]);
-  }
-
-  subRow(t, s, shown, compact) {
-    const k = s.t;
-    const st = kidStatus(k, this.listed);
-    const pic = icon(k.program, 14, t.foreground);
-    const on = k.address === shown;
-    return h_flex()
-      .id(`sub-${k.address}`)
-      .pl(8)
-      .pr(8)
-      .rounded(8)
-      .h(32)
-      .flex_none()
-      .gap(0)
-      .items_center()
-      .text_size(12.5)
-      .when(on, (el) => el.bg(t.raised))
-      .hover((s) => s.bg(t.hover))
-      .on_click(() => this.peek(k.address))
-      .when(Boolean(pic), (el) => el.child(div().mr(8).child(pic)))
-      .child(
-        div()
-          .flex_1()
-          .truncate()
-          .text_color(on ? t.foreground : t.muted)
-          .child(k.name || k.template || k.program?.name || k.address),
-      )
-      .child(this.status(t, { status: st }, compact));
-  }
-
   // compact: a ! for blocked where a header already says "Needs you".
   status(t, a, compact = false) {
     const color = t[a.status] ?? t.dim;
@@ -389,19 +350,16 @@ export class Agents {
       now,
       byPriority,
       collapsed: narrow(),
-      shown: focused()?.agent,
       list,
       label,
       groups: this.makeGroups(pinned, rest, groupOf, byPriority, urgency),
     };
   }
 
-  // An agent's urgency is its own, its most urgent sub-agent's, or blocked for a command that needs you.
+  // An agent's urgency is its own or that of a sub-agent or command in its window.
   urgencies(list, all) {
-    const kids = (a) => [
-      ...this.tree(all, a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0),
-      ...commandsOf(a.address, all).map((k) => (needsYou(k) ? RANK.blocked : 0)),
-    ];
+    const kids = (a) =>
+      treePanes(a.address, all).map((k) => (asks(k) ? RANK.blocked : (RANK[kidStatus(k, this.listed)] ?? 0)));
     return new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...kids(a))]));
   }
 
@@ -502,12 +460,10 @@ export class Agents {
     });
   }
 
+  // Sub-agents and commands are no rows: they live in the agent's window (ctrl+/).
   agentWithSubs(a, i, view, t) {
     if (view.collapsed) return [this.railRow(a, i, t)];
-    const subs = this.tree(view.all, a.address);
-    const row = this.agentRow(a, subs, commandsOf(a.address, view.all), view, t);
-    if (this.folded.has(a.address)) return [row];
-    return [row, ...subs.map((s) => this.subRow(t, s, view.shown, view.byPriority))];
+    return [this.agentRow(a, treePanes(a.address, view.all), view, t)];
   }
 
   railRow(a, i, t) {
@@ -539,7 +495,7 @@ export class Agents {
       );
   }
 
-  agentRow(a, subs, cmds, view, t) {
+  agentRow(a, inWindow, view, t) {
     const pic = icon(a.program, 16, t.foreground);
     const hovered = this.hovered === a.address;
     // An agent on another machine (`vps/t7`) says which.
@@ -561,13 +517,12 @@ export class Agents {
         cx.notify();
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
-      .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
+      .when(Boolean(pic), (el) => el.child(pic))
       .child(this.agentName(a, view, t))
       .when(Boolean(machine), (el) =>
         el.child(div().text_size(TEXT.badge).text_color(t.dim).child(machine)),
       )
-      .when(cmds.length > 0, (el) => el.child(this.commandsButton(a, cmds, t)))
-      .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
+      .when(inWindow.length > 0, (el) => el.child(this.windowButton(a, inWindow, t)))
       .when(hovered, (el) => el.child(this.pinButton(a, t)))
       .child(this.status(t, a, view.byPriority && !this.pins.includes(a.address)));
   }
@@ -645,19 +600,6 @@ export class Agents {
     return div().flex_1().min_w(0).truncate().text_size(TEXT.caption).text_color(t.dim).child(prog);
   }
 
-  // With sub-agents, clicking the icon folds them.
-  agentIcon(a, pic, subs) {
-    return div()
-      .id(`agent-fold-${a.address}`)
-      .when(subs.length > 0, (el) =>
-        el.on_click((_e, cx) => {
-          cx.stop_propagation();
-          this.toggleFold(a.address, cx);
-        }),
-      )
-      .child(pic);
-  }
-
   // The tab's title, then quietly its space; nested under its space's row, its program.
   agentName(a, view, t) {
     const label = view.label(a);
@@ -683,34 +625,10 @@ export class Agents {
       );
   }
 
-  // The fold chevron; folded, the count too, colored by the most urgent one.
-  foldButton(a, subs, t) {
-    const statuses = subs.map((s) => kidStatus(s.t, this.listed));
-    const top = statuses.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
-    const open = !this.folded.has(a.address);
-    return div()
-      .id(`fold-${a.address}`)
-      .h(18)
-      .px(3)
-      .gap(3)
-      .flex()
-      .items_center()
-      .rounded(4)
-      .text_size(TEXT.caption)
-      .text_color(open ? t.dim : (t[top] ?? t.dim))
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        this.toggleFold(a.address, cx);
-      })
-      .child(Icon(`chevron-${open ? "down" : "right"}`, 11))
-      .when(!open, (el) => el.child(String(subs.length)));
-  }
-
-  // Commands the agent runs through visivel: one icon, in the blocked color when one needs you.
-  commandsButton(a, cmds, t) {
-    const asks = cmds.some(needsYou);
+  // What runs in the agent's window (sub-agents, commands): one icon with the count, in the
+  // blocked color when one needs you. Opens the window.
+  windowButton(a, list, t) {
+    const waiting = list.some(asks);
     return div()
       .id(`cmds-${a.address}`)
       .h(18)
@@ -721,16 +639,16 @@ export class Agents {
       .items_center()
       .rounded(4)
       .text_size(TEXT.caption)
-      .text_color(asks ? t.blocked : t.muted)
+      .text_color(waiting ? t.blocked : t.muted)
       .cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(asks ? t.blocked : t.foreground))
-      .tooltip(`${cmds.length === 1 ? "1 command" : `${cmds.length} commands`} (ctrl+/)`)
+      .hover((s) => s.bg(t.hover).text_color(waiting ? t.blocked : t.foreground))
+      .tooltip(`${list.length} running (ctrl+/)`)
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        showFor(a.address);
+        showFor(rootOf(a.address));
       })
       .child(Icon("terminal", 13))
-      .when(cmds.length > 1, (el) => el.child(String(cmds.length)));
+      .when(list.length > 1, (el) => el.child(String(list.length)));
   }
 
   pinButton(a, t) {
