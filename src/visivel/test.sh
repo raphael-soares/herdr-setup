@@ -36,11 +36,7 @@ case $1 in
     ;;
 esac
 EOF
-cat > "$FAKE/bin/herdr-app" <<'EOF'
-#!/usr/bin/env bash
-{ printf '%q ' herdr-app "$@"; echo; } >> "$FAKE/calls"
-EOF
-chmod +x "$FAKE/bin/hc" "$FAKE/bin/herdr-app"
+chmod +x "$FAKE/bin/hc"
 
 fail=0
 check() {
@@ -62,7 +58,7 @@ called() { grep -qF -- "$1" "$FAKE/calls"; }
 not_called() { ! called "$1"; }
 times_called() { [[ $(grep -cF -- "$2" "$FAKE/calls") == "$1" ]]; }
 eq() { [[ $1 == "$2" ]]; }
-keep='terminal.keep --terminal t9 --place right'
+ask='hc label t9 visivel=ask'
 
 scenario
 screen 1 <<'EOF'
@@ -74,7 +70,8 @@ run -- make build
 check "success prints the command output" eq "$out" "out line"
 check "success exits 0" eq "$rc" 0
 check "success removes the terminal" called "hc rm t9"
-check "success opens no pane" not_called "terminal.keep"
+check "success starts as a plain command" called "--label visivel=run"
+check "success never asks for the person" not_called "$ask"
 
 scenario
 screen 1 <<'EOF'
@@ -100,7 +97,7 @@ done
 [visivel:@N@:exit:0]
 EOF
 run -- sudo true
-check "password prompt promotes to a pane exactly once" times_called 1 "$keep"
+check "password prompt opens the commands window exactly once" times_called 1 "$ask"
 check "password prompt run still exits 0" eq "$rc" 0
 
 scenario
@@ -115,7 +112,7 @@ more
 [visivel:@N@:exit:0]
 EOF
 run -- make test
-check "the word password mid-output opens no pane" not_called "terminal.keep"
+check "the word password mid-output opens no window" not_called "$ask"
 
 scenario
 screen 1 <<'EOF'
@@ -158,9 +155,8 @@ screen 1 <<'EOF'
 [visivel:@N@:exit:0]
 EOF
 run --ask -- sudo true
-first_keep=$(grep -nF -- "$keep" "$FAKE/calls" | head -1 | cut -d: -f1)
-first_read=$(grep -n '^hc read' "$FAKE/calls" | head -1 | cut -d: -f1)
-check "--ask opens the pane before reading" test "${first_keep:-99}" -lt "${first_read:-0}"
+check "--ask starts labelled as needing the person" called "--label visivel=ask"
+check "--ask does not relabel" not_called "$ask"
 check "--ask tells the child to report blocked" called "--ask -- sudo true"
 
 scenario

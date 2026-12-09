@@ -8,6 +8,7 @@
     { "title": "New space or tab", "command": "setup.new", "group": "Setup", "words": "novo criar" },
     { "title": "SSH sessions", "command": "setup.ssh", "group": "Setup", "words": "remoto maquina" },
     { "title": "Automations", "command": "setup.automations", "group": "Setup", "words": "automacoes" },
+    { "title": "Agent commands", "command": "setup.commands", "group": "Setup", "words": "comandos visivel popup" },
     { "title": "Toggle sidebar", "command": "setup.sidebar", "group": "Setup", "words": "barra lateral" }
   ],
   "settings": {

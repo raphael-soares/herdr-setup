@@ -20,6 +20,7 @@ import {
 import { theme } from "./tone.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
+import { isCommand, needsYou, commandsOf, showFor } from "../../commands.js";
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
@@ -244,9 +245,9 @@ export class Agents {
     run("terminal.peek", { terminal: addr });
   }
 
-  // Live sub-agents of `addr`, depth first.
+  // Live sub-agents of `addr`, depth first. Commands are no rows: their agent's row shows an icon.
   tree(all, addr) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
+    const kids = all.filter((k) => k.parent === addr && k.state === "live" && !isCommand(k));
     return kids.flatMap((k) => [{ t: k }, ...this.tree(all, k.address)]);
   }
 
@@ -395,10 +396,12 @@ export class Agents {
     };
   }
 
-  // An agent's urgency is its own or its most urgent sub-agent's.
+  // An agent's urgency is its own, its most urgent sub-agent's, or blocked for a command that needs you.
   urgencies(list, all) {
-    const kids = (a) =>
-      this.tree(all, a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0);
+    const kids = (a) => [
+      ...this.tree(all, a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0),
+      ...commandsOf(a.address, all).map((k) => (needsYou(k) ? RANK.blocked : 0)),
+    ];
     return new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...kids(a))]));
   }
 
@@ -502,7 +505,7 @@ export class Agents {
   agentWithSubs(a, i, view, t) {
     if (view.collapsed) return [this.railRow(a, i, t)];
     const subs = this.tree(view.all, a.address);
-    const row = this.agentRow(a, subs, view, t);
+    const row = this.agentRow(a, subs, commandsOf(a.address, view.all), view, t);
     if (this.folded.has(a.address)) return [row];
     return [row, ...subs.map((s) => this.subRow(t, s, view.shown, view.byPriority))];
   }
@@ -536,7 +539,7 @@ export class Agents {
       );
   }
 
-  agentRow(a, subs, view, t) {
+  agentRow(a, subs, cmds, view, t) {
     const pic = icon(a.program, 16, t.foreground);
     const hovered = this.hovered === a.address;
     // An agent on another machine (`vps/t7`) says which.
@@ -563,6 +566,7 @@ export class Agents {
       .when(Boolean(machine), (el) =>
         el.child(div().text_size(TEXT.badge).text_color(t.dim).child(machine)),
       )
+      .when(cmds.length > 0, (el) => el.child(this.commandsButton(a, cmds, t)))
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
       .when(hovered, (el) => el.child(this.pinButton(a, t)))
       .child(this.status(t, a, view.byPriority && !this.pins.includes(a.address)));
@@ -702,6 +706,31 @@ export class Agents {
       })
       .child(Icon(`chevron-${open ? "down" : "right"}`, 11))
       .when(!open, (el) => el.child(String(subs.length)));
+  }
+
+  // Commands the agent runs through visivel: one icon, in the blocked color when one needs you.
+  commandsButton(a, cmds, t) {
+    const asks = cmds.some(needsYou);
+    return div()
+      .id(`cmds-${a.address}`)
+      .h(18)
+      .px(3)
+      .gap(3)
+      .flex()
+      .flex_none()
+      .items_center()
+      .rounded(4)
+      .text_size(TEXT.caption)
+      .text_color(asks ? t.blocked : t.muted)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(asks ? t.blocked : t.foreground))
+      .tooltip(`${cmds.length === 1 ? "1 command" : `${cmds.length} commands`} (ctrl+/)`)
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        showFor(a.address);
+      })
+      .child(Icon("terminal", 13))
+      .when(cmds.length > 1, (el) => el.child(String(cmds.length)));
   }
 
   pinButton(a, t) {

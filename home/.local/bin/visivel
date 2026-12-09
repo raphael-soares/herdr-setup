@@ -8,13 +8,14 @@ usage: visivel [--ask] [--bg] -- <command...>
 Runs the command in a herdr terminal started from this one, prints its output
 and exits with its code. Outside herdr it just runs the command.
 
-  --ask  open it as a pane on the right, reported as blocked: for commands
-         that need the person (sudo, an interactive login)
+  --ask  open it at once in the agent's commands window (ctrl+/ in herdr),
+         reported as blocked: for commands that need the person (sudo, an
+         interactive login)
   --bg   start it and print its address at once (a dev server); read it
          with `hc read <address>`
 
-Without --ask, a password prompt still turns the terminal into a pane, but
-it is not reported as blocked. A failed command keeps its terminal open
+Without --ask, a password prompt still opens the commands window, but it is
+not reported as blocked. A failed command keeps its terminal open
 until Enter is pressed there.
 EOF
   exit 2
@@ -56,7 +57,9 @@ fi
 nonce=$$$RANDOM$RANDOM
 child=(--inner --nonce "$nonce")
 ((ask)) && child+=(--ask)
-t=$(hc run --bg --json --no-notify --cwd "$PWD" -- "$(realpath "$0")" "${child[@]}" -- "$@" | jq -r '.address // empty')
+label=run
+((ask)) && label=ask
+t=$(hc run --bg --json --no-notify --label "visivel=$label" --cwd "$PWD" -- "$(realpath "$0")" "${child[@]}" -- "$@" | jq -r '.address // empty')
 [[ -n $t ]] || { echo "visivel: hc run did not start a terminal" >&2; exit 1; }
 if ((bg)); then
   echo "$t"
@@ -66,12 +69,12 @@ fi
 snapshot() { hc read "$t" "$@" 2>/dev/null | sed 's/[[:space:]]*$//'; }
 exit_code() { sed -n "s/^\[visivel:$nonce:exit:\([0-9][0-9]*\)\]\$/\1/p" | tail -n 1; }
 
-promoted=0
+# The setup mod opens the commands window for a terminal labelled visivel=ask.
+promoted=$ask
 promote() {
-  herdr-app do terminal.keep --terminal "$t" --place right >/dev/null 2>&1
+  hc label "$t" visivel=ask >/dev/null 2>&1
   promoted=1
 }
-((ask)) && promote
 
 lost=0
 while :; do

@@ -47,7 +47,8 @@
     "ctrl-space shift-g": "setup.worktree-open",
     "ctrl-space shift-x": "setup.worktree-remove",
     "ctrl-space t": "mod.open:auto-title",
-    "ctrl-space a": "setup.automations"
+    "ctrl-space a": "setup.automations",
+    "ctrl-/": "setup.commands"
   },
   "terminal": {
     "shift-pageup": { "command": "terminal.scroll", "args": { "pages": -0.5 } },

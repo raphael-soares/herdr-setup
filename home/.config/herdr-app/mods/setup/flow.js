@@ -3,13 +3,19 @@ import { spaces, focused, panes, terminals, run, shared, setShared, nextCommand,
 import { openPart, toggle, forgetAll } from "./overlays.js";
 import { startResize } from "./resize.js";
 import { findNode } from "./sidebar/views/find-node.js";
+import { CommandsWatch, toggle as toggleCommands } from "./commands.js";
 
 // Always-on floating block: remembers the previous space, shows the tab bar
 // only in the layout without sidebar when there is more than one tab, and opens menus from the keyboard.
 export class Flow {
   init(_props, cx) {
     this.tabsShown = null;
-    if (!checking()) forgetAll();
+    this.commands = new CommandsWatch();
+    // Overlay ids restart at every app start: last run's commands window is gone.
+    if (!checking()) {
+      forgetAll();
+      setShared("setup.commands", null);
+    }
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -17,6 +23,7 @@ export class Flow {
         else if (c === "new") openOverlay({ mod: "new-menu", kind: "dialog", width: 250 });
         else if (c === "ssh") openOverlay({ mod: "sessionizer", kind: "popup", at: "top", offset: 40, width: 640, height: 0.8, props: { source: "ssh" } });
         else if (c === "automations") toggle(c);
+        else if (c === "commands") toggleCommands();
         else if (c.startsWith("worktree-")) this.worktree(c.slice("worktree-".length));
         else if (c === "sidebar") this.sidebar();
         else if (c.startsWith("close-")) this.closeFocused(c.slice("close-".length));
@@ -107,7 +114,11 @@ export class Flow {
     focused();
     terminals();
     shared("layout");
-    if (!checking()) cx.timer.after(0, () => this.track());
+    if (!checking())
+      cx.timer.after(0, () => {
+        this.track();
+        this.commands.step();
+      });
     return div();
   }
 }
