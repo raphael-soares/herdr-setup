@@ -246,7 +246,7 @@ export class Agents {
 
   // Live sub-agents of `addr`, depth first.
   tree(all, addr) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
+    const kids = all.filter((k) => k.parent === addr && k.state === "live" && !k.labels?.visivel);
     return kids.flatMap((k) => [{ t: k }, ...this.tree(all, k.address)]);
   }
 
