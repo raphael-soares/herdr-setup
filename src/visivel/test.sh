@@ -167,6 +167,29 @@ check "a terminal the app doesn't know yet still gets its tab" times_called 3 "$
 check "a late tab still exits 0" eq "$rc" 0
 
 scenario
+echo 99 > "$FAKE/keep_misses"
+run -- make build
+check "no tab means failure" eq "$rc" 1
+check "no tab removes the terminal" called "hc rm t9"
+check "no tab gives the keyboard back" called "$refocus"
+check "no tab does not wait" not_called "hc read"
+
+scenario
+screen 1 <<'EOF'
+running
+EOF
+HC_TERMINAL_ID=t1 VISIVEL_POLL=0 PATH=$FAKE/bin:$PATH timeout -s TERM 1 "$visivel" -- sleep 100 > /dev/null 2>&1
+check "a stopped wait removes the terminal" called "hc rm t9"
+
+scenario
+screen 1 <<'EOF'
+
+[visivel:@N@:exit:0]
+EOF
+run -- bash -c $'echo one\necho two'
+check "a multi-line command names the tab by its first line" called 'herdr-app do tab.rename {"id":"tb1","name":"bash -c echo one"}'
+
+scenario
 run --ask -- true
 check "--ask is rejected" eq "$rc" 2
 

@@ -58,6 +58,14 @@ child=(--inner --nonce "$nonce")
 ((bg)) && child+=(--bg)
 t=$(hc run --bg --json --no-notify --label visivel=run --cwd "$PWD" -- "$(realpath "$0")" "${child[@]}" -- "$@" | jq -r '.address // empty')
 [[ -n $t ]] || { echo "visivel: hc run did not start a terminal" >&2; exit 1; }
+remove() {
+  hc kill "$t" >/dev/null 2>&1
+  for _ in 1 2 3 4 5; do
+    hc rm "$t" >/dev/null 2>&1 && return
+    sleep 0.2
+  done
+}
+trap 'remove; exit 143' TERM INT HUP
 
 # terminal.keep opens the tab in the shown space: show the agent's own space first.
 space= up=$HC_TERMINAL_ID
@@ -66,7 +74,7 @@ while [[ -n $up && -z $space ]]; do
   space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info")
   up=$(jq -r '.parent // empty' <<<"$info")
 done
-((bg)) && pane=$(herdr-app status 2>/dev/null | jq -r '.focused_pane // empty')
+pane=$(herdr-app status 2>/dev/null | jq -r '.focused_pane // empty')
 [[ -n $space ]] && herdr-app do space.select "$(jq -nc --arg id "$space" '{id: $id}')" >/dev/null 2>&1
 # The app learns about a new core terminal a moment after `hc run` returns.
 for _ in $(seq 50); do
@@ -74,11 +82,18 @@ for _ in $(seq 50); do
   [[ -n $tab ]] && break
   sleep 0.1
 done
-if [[ -n $tab ]]; then
-  herdr-app do tab.rename "$(jq -nc --arg id "$tab" --arg name "$*" '{id: $id, name: $name}')" >/dev/null 2>&1
-  [[ -n ${pane:-} ]] && herdr-app do pane.focus "$(jq -nc --arg p "$pane" '{pane: $p}')" >/dev/null 2>&1
+refocus() { [[ -n $pane ]] && herdr-app do pane.focus "$(jq -nc --arg p "$pane" '{pane: $p}')" >/dev/null 2>&1; }
+if [[ -z $tab ]]; then
+  echo "visivel: herdr did not open a tab for terminal $t" >&2
+  remove
+  refocus
+  exit 1
 fi
+name=${*%%$'\n'*}
+herdr-app do tab.rename "$(jq -nc --arg id "$tab" --arg name "${name:0:60}" '{id: $id, name: $name}')" >/dev/null 2>&1
 if ((bg)); then
+  refocus
+  trap - TERM INT HUP
   echo "$t"
   exit 0
 fi
@@ -100,13 +115,6 @@ while :; do
 done
 
 full=$(snapshot --lines 100000)
-remove() {
-  hc kill "$t" >/dev/null 2>&1
-  for _ in 1 2 3 4 5; do
-    hc rm "$t" >/dev/null 2>&1 && return
-    sleep 0.2
-  done
-}
 if ((lost)); then
   [[ -n $full ]] && printf '%s\n' "$full"
   echo "visivel: terminal $t ended before the command finished" >&2
