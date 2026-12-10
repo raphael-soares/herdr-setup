@@ -1,5 +1,8 @@
 # visivel: comando do agente em terminal do herdr
 
+> Superseded in part by `2026-12-10-visivel-tab-design.md`: commands now open in a
+> session tab, and `--ask` and the password-prompt pane are gone.
+
 ## Por quê
 
 O agente roda tudo no shell interno dele. O dono não vê um build ou uma suíte
