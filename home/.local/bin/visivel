@@ -3,7 +3,7 @@ set -u
 
 usage() {
   cat >&2 <<'EOF'
-usage: visivel [--bg] -- <command...>
+usage: visivel [--bg] [--name <tab name>] -- <command...>
 
 Runs the command in a new tab of this herdr session, prints its output and
 exits with its code. Outside herdr it just runs the command.
@@ -14,6 +14,7 @@ commands that need the person (sudo, an interactive login, a password).
   --bg   open the tab without taking the keyboard and print the terminal
          address at once (a dev server); read it with `hc read <address>`,
          stop it with `hc kill <address>`
+  --name the tab's name (default: the command line)
 
 A tab closes when its command succeeds. A failed command keeps its tab
 open until Enter is pressed there.
@@ -21,12 +22,13 @@ EOF
   exit 2
 }
 
-bg=0 inner=0 nonce=
+bg=0 inner=0 nonce= name=
 while (($#)); do
   case $1 in
     --bg) bg=1 ;;
     --inner) inner=1 ;;
     --nonce) nonce=${2:-}; shift ;;
+    --name) name=${2:-}; shift ;;
     --) shift; break ;;
     *) usage ;;
   esac
@@ -89,8 +91,13 @@ if [[ -z $tab ]]; then
   refocus
   exit 1
 fi
-name=${*%%$'\n'*}
-herdr-app do tab.rename "$(jq -nc --arg id "$tab" --arg name "${name:0:60}" '{id: $id, name: $name}')" >/dev/null 2>&1
+[[ -n $name ]] || name=$*
+name=${name%%$'\n'*}
+# terminal.keep answers "pending": the tab exists for tab.rename a moment later.
+for _ in $(seq 50); do
+  herdr-app do tab.rename "$(jq -nc --arg id "$tab" --arg name "${name:0:60}" '{id: $id, name: $name}')" 2>/dev/null | jq -e '.ok' >/dev/null && break
+  sleep 0.1
+done
 if ((bg)); then
   refocus
   trap - TERM INT HUP
