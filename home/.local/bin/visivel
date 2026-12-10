@@ -59,7 +59,15 @@ child=(--inner --nonce "$nonce")
 t=$(hc run --bg --json --no-notify --label visivel=run --cwd "$PWD" -- "$(realpath "$0")" "${child[@]}" -- "$@" | jq -r '.address // empty')
 [[ -n $t ]] || { echo "visivel: hc run did not start a terminal" >&2; exit 1; }
 
+# terminal.keep opens the tab in the shown space: show the agent's own space first.
+space= up=$HC_TERMINAL_ID
+while [[ -n $up && -z $space ]]; do
+  info=$(hc get "$up" --json 2>/dev/null)
+  space=$(jq -r '.labels["herdr.space"] // empty' <<<"$info")
+  up=$(jq -r '.parent // empty' <<<"$info")
+done
 ((bg)) && pane=$(herdr-app status 2>/dev/null | jq -r '.focused_pane // empty')
+[[ -n $space ]] && herdr-app do space.select "$(jq -nc --arg id "$space" '{id: $id}')" >/dev/null 2>&1
 # The app learns about a new core terminal a moment after `hc run` returns.
 for _ in $(seq 50); do
   tab=$(herdr-app do terminal.keep "$(jq -nc --arg t "$t" '{terminal: $t, place: "tab"}')" 2>/dev/null | jq -r '.tab // empty')

@@ -31,6 +31,8 @@ case $1 in
     if [[ " $* " == *" --lines "* ]]; then echo "$text"; else tail -n 3 <<<"$text"; fi
     ;;
   get)
+    [[ $2 == t1 ]] && { echo '{"state":"live","labels":{"herdr.space":"sp1"}}'; exit 0; }
+    [[ $2 == t2 ]] && { echo '{"state":"live","parent":"t1","labels":{}}'; exit 0; }
     [[ -e $FAKE/gone ]] && exit 3
     if [[ -e $FAKE/finished ]]; then echo '{"state":"finished","exit_code":null}'; else echo '{"state":"live"}'; fi
     ;;
@@ -95,6 +97,16 @@ first_keep=$(grep -nF -- "$keep" "$FAKE/calls" | head -1 | cut -d: -f1)
 first_read=$(grep -n '^hc read' "$FAKE/calls" | head -1 | cut -d: -f1)
 check "the tab opens before the first read" test "${first_keep:-99}" -lt "${first_read:-0}"
 check "the child is labelled run" called "--label visivel=run"
+first_space=$(grep -nF -- 'herdr-app do space.select {"id":"sp1"}' "$FAKE/calls" | head -1 | cut -d: -f1)
+check "the tab opens in the agent's space" test "${first_space:-99}" -lt "${first_keep:-0}"
+
+scenario
+screen 1 <<'EOF'
+
+[visivel:@N@:exit:0]
+EOF
+HC_ID=t2 run -- make build
+check "a sub-agent's tab opens in its parent's space" called 'herdr-app do space.select {"id":"sp1"}'
 
 scenario
 screen 1 <<'EOF'
