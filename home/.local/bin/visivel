@@ -3,27 +3,27 @@ set -u
 
 usage() {
   cat >&2 <<'EOF'
-usage: visivel [--ask] [--bg] -- <command...>
+usage: visivel [--bg] -- <command...>
 
-Runs the command in a herdr terminal started from this one, prints its output
-and exits with its code. Outside herdr it just runs the command.
+Runs the command in a new tab of this herdr session, prints its output and
+exits with its code. Outside herdr it just runs the command.
 
-  --ask  open it as a pane on the right, reported as blocked: for commands
-         that need the person (sudo, an interactive login)
-  --bg   start it and print its address at once (a dev server); read it
-         with `hc read <address>`
+Without --bg the tab takes the keyboard and is reported as blocked: for
+commands that need the person (sudo, an interactive login, a password).
 
-Without --ask, a password prompt still turns the terminal into a pane, but
-it is not reported as blocked. A failed command keeps its terminal open
-until Enter is pressed there.
+  --bg   open the tab without taking the keyboard and print the terminal
+         address at once (a dev server); read it with `hc read <address>`,
+         stop it with `hc kill <address>`
+
+A tab closes when its command succeeds. A failed command keeps its tab
+open until Enter is pressed there.
 EOF
   exit 2
 }
 
-ask=0 bg=0 inner=0 nonce=
+bg=0 inner=0 nonce=
 while (($#)); do
   case $1 in
-    --ask) ask=1 ;;
     --bg) bg=1 ;;
     --inner) inner=1 ;;
     --nonce) nonce=${2:-}; shift ;;
@@ -35,7 +35,7 @@ done
 (($#)) || usage
 
 if ((inner)); then
-  ((ask)) && printf '\033]7501;state=blocked\033\\'
+  ((bg)) || printf '\033]7501;state=blocked\033\\'
   "$@"
   rc=$?
   printf '\n[visivel:%s:exit:%d]\n' "$nonce" "$rc"
@@ -55,9 +55,21 @@ fi
 
 nonce=$$$RANDOM$RANDOM
 child=(--inner --nonce "$nonce")
-((ask)) && child+=(--ask)
-t=$(hc run --bg --json --no-notify --cwd "$PWD" -- "$(realpath "$0")" "${child[@]}" -- "$@" | jq -r '.address // empty')
+((bg)) && child+=(--bg)
+t=$(hc run --bg --json --no-notify --label visivel=run --cwd "$PWD" -- "$(realpath "$0")" "${child[@]}" -- "$@" | jq -r '.address // empty')
 [[ -n $t ]] || { echo "visivel: hc run did not start a terminal" >&2; exit 1; }
+
+((bg)) && pane=$(herdr-app status 2>/dev/null | jq -r '.focused_pane // empty')
+# The app learns about a new core terminal a moment after `hc run` returns.
+for _ in $(seq 50); do
+  tab=$(herdr-app do terminal.keep "$(jq -nc --arg t "$t" '{terminal: $t, place: "tab"}')" 2>/dev/null | jq -r '.tab // empty')
+  [[ -n $tab ]] && break
+  sleep 0.1
+done
+if [[ -n $tab ]]; then
+  herdr-app do tab.rename "$(jq -nc --arg id "$tab" --arg name "$*" '{id: $id, name: $name}')" >/dev/null 2>&1
+  [[ -n ${pane:-} ]] && herdr-app do pane.focus "$(jq -nc --arg p "$pane" '{pane: $p}')" >/dev/null 2>&1
+fi
 if ((bg)); then
   echo "$t"
   exit 0
@@ -66,21 +78,12 @@ fi
 snapshot() { hc read "$t" "$@" 2>/dev/null | sed 's/[[:space:]]*$//'; }
 exit_code() { sed -n "s/^\[visivel:$nonce:exit:\([0-9][0-9]*\)\]\$/\1/p" | tail -n 1; }
 
-promoted=0
-promote() {
-  herdr-app do terminal.keep --terminal "$t" --place right >/dev/null 2>&1
-  promoted=1
-}
-((ask)) && promote
-
 lost=0
 while :; do
   screen=$(snapshot)
   code=$(exit_code <<<"$screen")
   [[ -n $code ]] && break
-  if ((!promoted)) && awk 'NF { last = $0 } END { exit !(tolower(last) ~ /password|passphrase|senha/) }' <<<"$screen"; then
-    promote
-  elif [[ $(hc get "$t" --json 2>/dev/null | jq -r '.state // empty') != live ]]; then
+  if [[ $(hc get "$t" --json 2>/dev/null | jq -r '.state // empty') != live ]]; then
     code=$(snapshot | exit_code)
     [[ -n $code ]] || lost=1
     break
