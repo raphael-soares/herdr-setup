@@ -47,7 +47,11 @@ func Install(program string, env map[string]string, logs string) (string, error)
 		if err := systemctl("daemon-reload"); err != nil {
 			return "", err
 		}
-		return path, systemctl("enable", "--now", "herdr-automations.service")
+		// reenable drops the link an older install left in default.target.wants.
+		if err := systemctl("reenable", "herdr-automations.service"); err != nil {
+			return "", err
+		}
+		return path, systemctl("start", "herdr-automations.service")
 	}
 	return "", fmt.Errorf("no service support on %s; run `herdr-automations daemon` yourself", runtime.GOOS)
 }
@@ -119,15 +123,18 @@ func plist(s Spec) string {
 	return b.String()
 }
 
+// unit starts with the graphical session: the daemon wakes herdr-core, and
+// panes restored then inherit its environment, so it must wait for the
+// compositor to export WAYLAND_DISPLAY and DISPLAY to systemd.
 func unit(s Spec) string {
 	var b strings.Builder
-	b.WriteString("[Unit]\nDescription=herdr-automations scheduler\n\n[Service]\n")
+	b.WriteString("[Unit]\nDescription=herdr-automations scheduler\nAfter=graphical-session.target\n\n[Service]\n")
 	b.WriteString(fmt.Sprintf("ExecStart=%q daemon --standby\n", s.Exe))
 	for _, k := range sortedKeys(s.Env) {
 		b.WriteString(fmt.Sprintf("Environment=%q\n", k+"="+s.Env[k]))
 	}
 	b.WriteString(fmt.Sprintf("StandardOutput=append:%s\nStandardError=append:%s\n", s.Logs, s.Logs))
-	b.WriteString("Restart=always\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")
+	b.WriteString("Restart=always\nRestartSec=10\n\n[Install]\nWantedBy=graphical-session.target\n")
 	return b.String()
 }
 

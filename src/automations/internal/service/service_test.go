@@ -41,10 +41,17 @@ func TestUnitCarriesTheDaemonAndItsEnvironment(t *testing.T) {
 		`Environment="PATH=/Users/me/.local/bin:/usr/bin"`,
 		`Environment="HERDR_PLUGIN_CONFIG_DIR=/cfg & co"`,
 		"Restart=always",
-		"WantedBy=default.target",
+		"After=graphical-session.target",
+		"WantedBy=graphical-session.target",
 	} {
 		if !strings.Contains(u, want) {
 			t.Errorf("unit lacks %q:\n%s", want, u)
 		}
+	}
+}
+
+func TestUnitWaitsForTheDesktopSession(t *testing.T) {
+	if u := unit(spec); strings.Contains(u, "default.target") {
+		t.Errorf("unit still starts with default.target:\n%s", u)
 	}
 }
